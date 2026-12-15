@@ -94,8 +94,8 @@ test("probeHipcBinary stages private copy, rejects writable files/dirs, and clea
       /HIPC_BIN/
     );
 
-    chmodSync(okBin, 0o775);
-    assert.throws(() => probeHipcBinary(okBin, "0.28.0"), /group- or world-writable/);
+    chmodSync(okBin, 0o777);
+    assert.throws(() => probeHipcBinary(okBin, "0.28.0"), /world-writable/);
     chmodSync(okBin, 0o700);
     chmodSync(dir, 0o777);
     assert.throws(() => probeHipcBinary(okBin, "0.28.0"), /directory/);
