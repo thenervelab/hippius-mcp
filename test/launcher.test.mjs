@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,16 +14,19 @@ import {
   probeHipcBinary,
   resolvePlatformTarget,
   runMcp,
+  signalToExitCode,
   verifySha256File,
 } from "../lib/launcher.mjs";
 
-test("parseSemver and compareSemver handle hipc banners and tags", () => {
+test("parseSemver, compareSemver, and signalToExitCode handle versions and POSIX signals", () => {
   assert.deepEqual(parseSemver("hipc 0.28.0"), [0, 28, 0]);
   assert.deepEqual(parseSemver("v0.28.1"), [0, 28, 1]);
   assert.equal(parseSemver("0.28.0-rc1"), null);
   assert.equal(compareSemver("0.28.0", MIN_HIPC_VERSION), 0);
   assert.equal(compareSemver("0.27.1", "0.28.0"), -1);
   assert.equal(compareSemver("0.29.0", "0.28.0"), 1);
+  assert.equal(signalToExitCode("SIGINT"), 130);
+  assert.equal(signalToExitCode("SIGTERM"), 143);
 });
 
 test("resolvePlatformTarget maps supported OS and architectures", () => {
@@ -36,6 +39,7 @@ test("resolvePlatformTarget maps supported OS and architectures", () => {
 
 test("parseSha256Sums and verifySha256File enforce strict digests and safe filenames", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hippius-mcp-test-"));
+  chmodSync(dir, 0o700);
   try {
     const file = path.join(dir, "hipc-x86_64-unknown-linux-musl.tar.gz");
     writeFileSync(file, "hipc-test-payload");
@@ -52,8 +56,9 @@ test("parseSha256Sums and verifySha256File enforce strict digests and safe filen
   }
 });
 
-test("probeHipcBinary and findInstalledHipc reject old or world-writable binaries and pass valid ones", () => {
+test("probeHipcBinary stages private copy, rejects writable files/dirs, and cleans up", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hippius-mcp-bin-"));
+  chmodSync(dir, 0o700);
   try {
     const oldBin = path.join(dir, "hipc-old");
     writeFileSync(oldBin, "#!/bin/sh\necho 'hipc 0.27.1'\n", { mode: 0o700 });
@@ -65,15 +70,19 @@ test("probeHipcBinary and findInstalledHipc reject old or world-writable binarie
       '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "hipc 0.28.0"; exit 0; fi\nif [ "$1" = "mcp" ]; then exit 0; fi\nexit 1\n',
       { mode: 0o700 }
     );
-    const probed = probeHipcBinary(okBin, "0.28.0");
-    assert.deepEqual(probed, { path: okBin, version: "0.28.0" });
+    const probed = probeHipcBinary(okBin, "0.28.0", { stageCopy: true });
+    assert.ok(probed);
+    assert.equal(probed.version, "0.28.0");
+    assert.notEqual(probed.path, okBin);
+    assert.ok(probed.cleanupDir && existsSync(probed.path));
+    rmSync(probed.cleanupDir, { recursive: true, force: true });
 
     const found = findInstalledHipc({
       env: { HIPC_BIN: okBin },
       homeDir: dir,
       minVersion: "0.28.0",
     });
-    assert.deepEqual(found, { path: okBin, version: "0.28.0" });
+    assert.equal(found?.version, "0.28.0");
 
     assert.throws(
       () =>
@@ -85,15 +94,20 @@ test("probeHipcBinary and findInstalledHipc reject old or world-writable binarie
       /HIPC_BIN/
     );
 
-    chmodSync(okBin, 0o777);
-    assert.throws(() => probeHipcBinary(okBin, "0.28.0"), /world-writable/);
+    chmodSync(okBin, 0o775);
+    assert.throws(() => probeHipcBinary(okBin, "0.28.0"), /group- or world-writable/);
+    chmodSync(okBin, 0o700);
+    chmodSync(dir, 0o777);
+    assert.throws(() => probeHipcBinary(okBin, "0.28.0"), /directory/);
   } finally {
+    chmodSync(dir, 0o700);
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("runMcp delegates to HIPC_BIN mcp and returns child exit status", async () => {
+test("runMcp delegates to staged private copy of HIPC_BIN mcp and cleans up staging dir", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "hippius-mcp-run-"));
+  chmodSync(dir, 0o700);
   const prev = process.env.HIPC_BIN;
   try {
     const okBin = path.join(dir, "hipc");

@@ -9,18 +9,18 @@ Official [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server
 - **Accounts, Projects & Billing** — live balances, compute price catalogs, USDC `x402` on Base, Bittensor SN75 Gamma, TAO, and card top-ups.
 - **Universal `hipc` Discovery (`hippius_cli_search` + `hippius_cli_run`)** — Cloudflare-style search and execution over all ~200 commands in `hipc schema` without flooding your agent's context window.
 
-`@hippius/mcp` is a zero-dependency Node.js (`>= 20`) launcher that invokes `hipc mcp` (`0.28.0+`) on `PATH` (or bootstraps and SHA-256/Sigstore-verifies the official `hipc` binary into `~/.cache/hippius/bin/hipc` on first run).
+`@hippius/mcp` is a zero-dependency Node.js (`>= 20`) launcher that invokes a verified `hipc mcp` (`0.28.0+`) binary on `PATH` (or bootstraps the pinned `v0.28.0` `hipc` release into `~/.cache/hippius/bin/hipc`, verifying both its compiled-in SHA-256 digest and its Sigstore `cosign` bundle when `cosign >= 3` is installed).
 
 ## Quick Setup (1 Line)
 
 ### Claude Code
 
 ```sh
-# Via Node / npx (auto-bootstraps hipc if not installed):
-claude mcp add hippius -- npx -y github:thenervelab/hippius-mcp
+# Via Python / uvx from PyPI (`hippius` binary wheel):
+claude mcp add hippius -- uvx --from "hippius>=0.28.0" hipc mcp
 
-# Or via Python / uvx from PyPI (`hippius` binary wheel):
-claude mcp add hippius -- uvx --from hippius hipc mcp
+# Or via Node / npx pinned to release tag v0.28.0 (auto-bootstraps hipc v0.28.0 if not installed):
+claude mcp add hippius -- npx -y github:thenervelab/hippius-mcp#v0.28.0
 
 # Or directly when hipc is installed (`pip install -U hippius` or `brew install thenervelab/tap/hipc`):
 claude mcp add hippius -- hipc mcp
@@ -33,7 +33,7 @@ claude mcp add hippius -- hipc mcp
   "mcpServers": {
     "hippius": {
       "command": "npx",
-      "args": ["-y", "github:thenervelab/hippius-mcp"]
+      "args": ["-y", "github:thenervelab/hippius-mcp#v0.28.0"]
     }
   }
 }
@@ -44,7 +44,7 @@ claude mcp add hippius -- hipc mcp
 ```toml
 [mcp_servers.hippius]
 command = "npx"
-args = ["-y", "github:thenervelab/hippius-mcp"]
+args = ["-y", "github:thenervelab/hippius-mcp#v0.28.0"]
 ```
 
 ## Authentication
