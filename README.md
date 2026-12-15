@@ -60,7 +60,7 @@ hipc auth login --web --scopes billing,compute,dns,read,registry,storage,sandbox
 
 ## Safety Controls
 
-- **Read-only mode:** pass `--read-only` (`hipc mcp --read-only` or `npx -y github:thenervelab/hippius-mcp --read-only`) to disable all mutating calls and allow only reads and `--dry-run` previews.
+- **Read-only mode:** pass `--read-only` (`hipc mcp --read-only` or `npx -y github:thenervelab/hippius-mcp#v0.28.0 --read-only`) to disable all mutating calls and allow only reads and `--dry-run` previews.
 - **Explicit write confirmation:** mutating or billable operations require `"confirm": true` (or `"dry_run": true` to preview requests without spending).
 - **Zero raw secrets in chat context:** `--reveal` is blocked in MCP; credential creation tools write secrets directly to mode-`0600` local files via `secret_file`.
 
