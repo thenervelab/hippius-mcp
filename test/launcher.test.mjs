@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  MIN_HIPC_VERSION,
+  compareSemver,
+  findInstalledHipc,
+  parseSemver,
+  parseSha256Sums,
+  probeHipcBinary,
+  resolvePlatformTarget,
+  runMcp,
+  verifySha256File,
+} from "../lib/launcher.mjs";
+
+test("parseSemver and compareSemver handle hipc banners and tags", () => {
+  assert.deepEqual(parseSemver("hipc 0.28.0"), [0, 28, 0]);
+  assert.deepEqual(parseSemver("v0.28.1"), [0, 28, 1]);
+  assert.equal(parseSemver("0.28.0-rc1"), null);
+  assert.equal(compareSemver("0.28.0", MIN_HIPC_VERSION), 0);
+  assert.equal(compareSemver("0.27.1", "0.28.0"), -1);
+  assert.equal(compareSemver("0.29.0", "0.28.0"), 1);
+});
+
+test("resolvePlatformTarget maps supported OS and architectures", () => {
+  assert.equal(resolvePlatformTarget("darwin", "arm64"), "aarch64-apple-darwin");
+  assert.equal(resolvePlatformTarget("darwin", "x64"), "x86_64-apple-darwin");
+  assert.equal(resolvePlatformTarget("linux", "x64"), "x86_64-unknown-linux-musl");
+  assert.equal(resolvePlatformTarget("linux", "arm64"), "aarch64-unknown-linux-musl");
+  assert.throws(() => resolvePlatformTarget("win32", "x64"), /unsupported platform/);
+});
+
+test("parseSha256Sums and verifySha256File enforce strict digests and safe filenames", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hippius-mcp-test-"));
+  try {
+    const file = path.join(dir, "hipc-x86_64-unknown-linux-musl.tar.gz");
+    writeFileSync(file, "hipc-test-payload");
+    const hex = createHash("sha256").update("hipc-test-payload").digest("hex");
+
+    const map = parseSha256Sums(`${hex}  hipc-x86_64-unknown-linux-musl.tar.gz\n`);
+    assert.equal(map.get("hipc-x86_64-unknown-linux-musl.tar.gz"), hex);
+    verifySha256File(file, hex);
+
+    assert.throws(() => verifySha256File(file, "0".repeat(64)), /SHA-256 mismatch/);
+    assert.throws(() => parseSha256Sums(`${hex}  ../evil.tar.gz\n`), /malformed|unsafe/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("probeHipcBinary and findInstalledHipc reject old or world-writable binaries and pass valid ones", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hippius-mcp-bin-"));
+  try {
+    const oldBin = path.join(dir, "hipc-old");
+    writeFileSync(oldBin, "#!/bin/sh\necho 'hipc 0.27.1'\n", { mode: 0o700 });
+    assert.equal(probeHipcBinary(oldBin, "0.28.0"), null);
+
+    const okBin = path.join(dir, "hipc");
+    writeFileSync(
+      okBin,
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "hipc 0.28.0"; exit 0; fi\nif [ "$1" = "mcp" ]; then exit 0; fi\nexit 1\n',
+      { mode: 0o700 }
+    );
+    const probed = probeHipcBinary(okBin, "0.28.0");
+    assert.deepEqual(probed, { path: okBin, version: "0.28.0" });
+
+    const found = findInstalledHipc({
+      env: { HIPC_BIN: okBin },
+      homeDir: dir,
+      minVersion: "0.28.0",
+    });
+    assert.deepEqual(found, { path: okBin, version: "0.28.0" });
+
+    assert.throws(
+      () =>
+        findInstalledHipc({
+          env: { HIPC_BIN: oldBin },
+          homeDir: dir,
+          minVersion: "0.28.0",
+        }),
+      /HIPC_BIN/
+    );
+
+    chmodSync(okBin, 0o777);
+    assert.throws(() => probeHipcBinary(okBin, "0.28.0"), /world-writable/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runMcp delegates to HIPC_BIN mcp and returns child exit status", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "hippius-mcp-run-"));
+  const prev = process.env.HIPC_BIN;
+  try {
+    const okBin = path.join(dir, "hipc");
+    writeFileSync(
+      okBin,
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "hipc 0.28.0"; exit 0; fi\nif [ "$1" = "mcp" ] && [ "$2" = "--read-only" ]; then exit 0; fi\nexit 3\n',
+      { mode: 0o700 }
+    );
+    process.env.HIPC_BIN = okBin;
+    const code = await runMcp(["--read-only"]);
+    assert.equal(code, 0);
+  } finally {
+    if (prev === undefined) delete process.env.HIPC_BIN;
+    else process.env.HIPC_BIN = prev;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
